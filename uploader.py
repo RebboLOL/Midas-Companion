@@ -94,7 +94,9 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "1.3.4"
+import platform_support as PS
+
+VERSION = "1.4.1"
 APP_NAME = "Midas Companion"
 DEFAULT_URL = "https://midasmarket.app/api/v1/snapshots"
 LOCAL_URL = "http://127.0.0.1:8000/api/v1/snapshots"     # 0.1.0/0.2.0 default
@@ -137,11 +139,14 @@ _log = logging.getLogger("midasuplink")
 
 
 def state_dir():
-    """MIDAS_UPLINK_HOME if set (packaged app), else %APPDATA%\\MidasUplink.
-    Read on every call so tests can redirect it."""
+    """MIDAS_UPLINK_HOME if set (packaged app), else %APPDATA%\\MidasUplink
+    (macOS/Linux: platform_support.data_dir). Read on every call so tests can
+    redirect it."""
     home = os.environ.get("MIDAS_UPLINK_HOME")
     if home:
         return Path(home)
+    if not PS.is_windows():
+        return PS.data_dir()
     return Path(os.environ.get("APPDATA") or Path.home()) / "MidasUplink"
 
 
@@ -453,21 +458,26 @@ def local_drives():
 
 def wow_roots(extra):
     """World of Warcraft folders: the given ones first (chosen by the user), then
-    the usual places on every local drive. Never raises - what cannot be read is
-    skipped."""
+    the usual places on every local drive (macOS/Linux: platform_support.wow_places,
+    e.g. /Applications or Wine/Proton prefixes). Never raises - what cannot be read
+    is skipped."""
     cands = []
     for e in extra:
         try:
             cands.append(Path(e))
         except (TypeError, ValueError):
             continue
-    for d in local_drives():
-        base = Path(f"{d}:\\")
-        if is_dir(base):
-            cands += [base / rel for rel in WOW_PLACES]
+    places = PS.wow_places()
+    if places is None:                      # Windows: drive letters
+        for d in local_drives():
+            base = Path(f"{d}:\\")
+            if is_dir(base):
+                cands += [base / rel for rel in WOW_PLACES]
+    else:
+        cands += places
     seen, roots = set(), []
     for c in cands:
-        key = str(c).lower()
+        key = str(c).lower() if places is None else PS.path_key(c)
         if key not in seen and is_dir(c):
             seen.add(key)
             roots.append(c)

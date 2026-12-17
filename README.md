@@ -1,9 +1,12 @@
 # Midas Companion
 
-Source code of **Midas Companion** 1.3.4, the Windows companion app for the World of Warcraft addon
+Source code of **Midas Companion**, the companion app for the World of Warcraft addon
 **[Midas](https://www.curseforge.com/wow/addons/midas)** and the website **[midasmarket.app](https://midasmarket.app)**.
 
-This is the code the Microsoft Store app is built from. It is published so that everyone can read what
+This branch is version 1.4.1, the macOS and Linux beta. The Windows release is 1.3.4 (tag `v1.3.4`);
+the Windows code paths are the same in both.
+
+This is the code the Microsoft Store app and the downloads are built from. It is published so that everyone can read what
 the app does before running it.
 
 **Download:** [Microsoft Store](https://apps.microsoft.com/detail/9MTS01S8BQR0) or
@@ -116,6 +119,30 @@ Other options:
 `uploader.py`, `ui_server.py` and `package_env.py` use only the Python standard library; `tray.py` needs
 `pystray` and `Pillow`.
 
+## macOS and Linux (beta)
+
+From version 1.4.0 the app also runs on macOS and Linux. This is a beta: it is built and tested
+automatically (`.github/workflows/build-unix.yml`, started by hand), but not yet in daily use.
+
+| | macOS | Linux |
+|---|---|---|
+| Package | `MidasCompanion-<version>-macos-<arm64\|x86_64>.zip` with `MidasCompanion.app` (ad-hoc signed, not notarized: the first start is blocked once; allow it in System Settings > Privacy & Security > Open Anyway, before macOS 15 also via right click > Open. Move the app to Applications before turning on start at login) | `MidasCompanion-<version>-linux-x86_64.tar.gz` (binary, `.desktop` file, icon) |
+| Data | `~/Library/Application Support/MidasUplink` | `$XDG_DATA_HOME/MidasUplink` or `~/.local/share/MidasUplink` |
+| Game folder | `/Applications/World of Warcraft`, `~/Applications/World of Warcraft` | Wine/Proton prefixes: `~/.wine`, `~/Games/battlenet`, `~/Games/world-of-warcraft`, Bottles, Steam `compatdata/*/pfx` (each `drive_c/Program Files (x86)/World of Warcraft`) |
+| Start at login | `~/Library/LaunchAgents/app.midasmarket.companion.plist` | `~/.config/autostart/midas-companion.desktop` |
+| Window | default browser | default browser |
+
+Only these game folders are looked at; any other folder can be chosen in the app window. Without a
+tray icon (Linux desktops without one) the app keeps running and opens its window in the browser.
+`--headless` runs without tray icon and window (log on stdout and in `uploader.log`), on every system.
+
+Build it yourself on a Mac or Linux PC:
+
+```
+pip install -r requirements.txt -r requirements-build.txt
+python build_unix.py --smoke
+```
+
 ## Build it yourself
 
 ```
@@ -148,7 +175,9 @@ it they are skipped.
 | `tray.py` | notification-area app, autostart, starts the window |
 | `ui_server.py`, `ui\` | the local app window |
 | `package_env.py` | detection of the Store package and its startup task |
-| `build.py` | PyInstaller build |
+| `platform_support.py` | macOS and Linux: data folder, game folders, start at login, folder dialog |
+| `build.py` | PyInstaller build (Windows) |
+| `build_unix.py`, `.github\workflows\build-unix.yml` | PyInstaller build and packaging for macOS and Linux |
 | `tests\` | pytest suite |
 
 ## License

@@ -44,6 +44,8 @@
       marketsEmpty: "Noch keine Märkte. Einmal im Spiel einloggen – oder unten einen Markt hinzufügen.",
       items: "{n} Items", none: "–",
       actions: "Aktionen", swPrices: "Server-Preise laden", swAuto: "Autostart beim Windows-Start",
+      swAutoLogin: "Beim Anmelden starten", beta: "Beta", bQuit: "App beenden", quitDone: "App beendet",
+      folderNoDialog: "Kein Ordnerdialog verfügbar. Pfad bitte im Fenster eingeben und „Übernehmen“ klicken.",
       bLog: "Log öffnen", bData: "Datenordner öffnen", bPick: "WoW-Ordner wählen",
       fVer: "Version", fFolder: "WoW-Ordner", fSent: "Gesendet",
       log: "Live-Log", logSub: "aktualisiert sich automatisch",
@@ -93,6 +95,8 @@
       marketsEmpty: "No markets yet. Log in once in the game – or add a market below.",
       items: "{n} items", none: "–",
       actions: "Actions", swPrices: "Load server prices", swAuto: "Start with Windows",
+      swAutoLogin: "Start at login", beta: "beta", bQuit: "Quit app", quitDone: "App closed",
+      folderNoDialog: "No folder dialog available. Please type the path in the window and click “Apply”.",
       bLog: "Open log", bData: "Open data folder", bPick: "Choose WoW folder",
       fVer: "Version", fFolder: "WoW folder", fSent: "Sent",
       log: "Live log", logSub: "updates automatically",
@@ -168,6 +172,7 @@
     $("sw-prices-t").textContent = T.swPrices;
     $("sw-auto-t").textContent = T.swAuto;
     $("b-log").textContent = T.bLog; $("b-data").textContent = T.bData; $("b-pick2").textContent = T.bPick;
+    $("b-quit").textContent = T.bQuit;
     $("h-log").textContent = T.log; $("log-sub").textContent = T.logSub;
     $("info-k").textContent = T.infoK; $("info-t").textContent = T.infoT; $("info-legal").textContent = T.infoL;
     $("cid-l").textContent = T.cidL; $("b-cid").textContent = T.cidCopy; $("cid-t").textContent = T.cidT;
@@ -204,7 +209,7 @@
     // 1. WoW folder
     if (s.wow.found) open += check(ol, "ok", T.wowOk, s.wow.roots.map(function (r) { return el("div", "sub", r); }));
     else open += check(ol, "bad", T.wowNo, [T.wowNoD]);
-    $("folder").hidden = s.wow.found || s.only_wow;
+    $("folder").hidden = (s.wow.found && !folderKeep) || s.only_wow;
     // 2. Midas >= 1.3.0 per game version
     var fl = s.flavors.filter(function (f) { return f.midas; });
     var lines = fl.map(function (f) {
@@ -309,10 +314,14 @@
     });
   }
 
-  var lastStatus = null;
+  var lastStatus = null, folderKeep = false;       // folderKeep: no dialog (macOS/Linux) -> keep the path field
   function render(s) {
     lastStatus = s;
-    $("ver").textContent = "v" + s.app.version;
+    $("ver").textContent = "v" + s.app.version + (s.beta ? " " + T.beta : "");
+    if (s.platform) {                            // macOS/Linux beta (field absent on Windows)
+      $("sw-auto-t").textContent = T.swAutoLogin;
+      $("b-quit").hidden = false;
+    }
     var st = $("state");
     st.className = "pill" + (s.wow.found ? "" : " warn");
     $("state-t").textContent = s.wow.found ? T.run : T.wowNo;
@@ -356,6 +365,7 @@
     var m = $("folder-msg");
     if (r.ok) { m.className = "msg"; m.textContent = fmt(T.folderOk, { p: r.root }); setTimeout(poll, 1500); }
     else if (r.error === "no_wow") { m.className = "msg err"; m.textContent = T.folderBad; }
+    else if (r.error === "no_dialog") { folderKeep = true; m.className = "msg err"; m.textContent = T.folderNoDialog; $("folder").hidden = false; $("folder-in").focus(); }
     else { m.className = "msg"; m.textContent = ""; }
     if (r.ok || r.error === "no_wow") $("folder").hidden = false;
   }
@@ -369,6 +379,11 @@
   $("sw-prices").addEventListener("change", function () { api("api/prices", { on: this.checked }).then(poll); });
   $("sw-auto").addEventListener("change", function () { api("api/autostart", { on: this.checked }).then(poll); });
   $("b-log").addEventListener("click", function () { api("api/open", { what: "log" }); });
+  $("b-quit").addEventListener("click", function () {
+    var b = this;
+    b.disabled = true;
+    api("api/quit", {}).then(function () { b.textContent = T.quitDone; });
+  });
   $("b-data").addEventListener("click", function () { api("api/open", { what: "folder" }); });
   $("l-cf").addEventListener("click", function () { api("api/open", { what: "cf" }); });
   $("l-web").addEventListener("click", function () { api("api/open", { what: "web" }); });

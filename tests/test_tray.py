@@ -1,4 +1,7 @@
 import logging
+import sys
+
+import pytest
 
 import tray as T
 import uploader as U
@@ -18,6 +21,7 @@ def test_log_goes_to_own_appdata(own_appdata):
         lg.removeHandler(h)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_default_off_and_toggle(own_appdata):
     assert str(T.startup_dir()).startswith(str(own_appdata))
     assert not T.autostart_enabled()
@@ -61,6 +65,7 @@ def _read_lnk(lnk):
     return T._com_thread(run)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_shortcut_content(own_appdata):
     import os
     from pathlib import Path
@@ -93,6 +98,7 @@ def test_autostart_starts_no_helper_process(own_appdata, monkeypatch):
     assert T.set_autostart(False) and not T.autostart_enabled()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_unicode_and_quote_in_paths(own_appdata, monkeypatch, tmp_path):
     import sys
     d = tmp_path / "Bäcker's Ordner (x86) $env;"
@@ -106,6 +112,7 @@ def test_autostart_unicode_and_quote_in_paths(own_appdata, monkeypatch, tmp_path
     assert a == '"C:\\Spiele\\Bäcker\'s\\tray.py" --autostart'
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_late_shortcut_write_after_timeout_is_removed(own_appdata, monkeypatch):
     import threading
     import time
@@ -126,6 +133,7 @@ def test_late_shortcut_write_after_timeout_is_removed(own_appdata, monkeypatch):
     assert T.set_autostart(True) and T.autostart_enabled()     # next try works normally
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_late_write_keeps_shortcut_that_was_there_before(own_appdata, monkeypatch):
     import threading
     import time
@@ -152,6 +160,7 @@ def _wait_shortcut_threads():
     assert not any(t.name == "midas-shortcut" for t in threading.enumerate())
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_late_write_follows_off_even_if_shortcut_was_there(own_appdata, monkeypatch):
     assert T.set_autostart(True)              # on
     monkeypatch.setattr(T, "SHORTCUT_TIMEOUT", 0.3)
@@ -166,6 +175,7 @@ def test_late_write_follows_off_even_if_shortcut_was_there(own_appdata, monkeypa
     assert not T.startup_link().exists() and not T.autostart_enabled()   # last choice wins
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_late_write_after_timeout_keeps_shortcut_when_still_on(own_appdata, monkeypatch):
     monkeypatch.setattr(T, "SHORTCUT_TIMEOUT", 0.3)
     T._lnk_lock.acquire()
@@ -177,6 +187,7 @@ def test_late_write_after_timeout_keeps_shortcut_when_still_on(own_appdata, monk
     assert T.autostart_enabled()              # still the user's last choice -> kept
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_off_reports_locked_shortcut(own_appdata, monkeypatch):
     from pathlib import Path
     assert T.set_autostart(True)
@@ -193,6 +204,7 @@ def test_autostart_off_reports_locked_shortcut(own_appdata, monkeypatch):
     assert T.set_autostart(False) is True and not T.autostart_enabled()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_unexpected_error_does_not_escape(own_appdata, monkeypatch):
     def fail(*a, **kw):
         raise ZeroDivisionError("unexpected")
@@ -201,6 +213,7 @@ def test_autostart_unexpected_error_does_not_escape(own_appdata, monkeypatch):
     assert T.set_autostart(True) is False
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_autostart_failure_returns_false_and_logs(own_appdata, monkeypatch):
     lg = T.setup_log()
 
@@ -221,6 +234,7 @@ def test_single_instance_state_lock(own_appdata, monkeypatch):
     assert T.single_instance() is False                          # same state folder again
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_single_instance_global_lock(own_appdata, monkeypatch, tmp_path):
     import uuid
     monkeypatch.setattr(T, "GLOBAL_LOCK", "Local\\MidasUplinkTray_test_" + uuid.uuid4().hex)

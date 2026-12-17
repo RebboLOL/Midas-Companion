@@ -5,10 +5,14 @@ background, shows a notification-area icon and an app window in the style of
 midasmarket.app (local page on 127.0.0.1, see ui_server.py).
 
   pythonw tray.py [--url URL] [--wow DIR] [--only-wow DIR] [--interval S]
-                  [--no-window] [--autostart]
+                  [--no-window] [--autostart] [--headless]
 
 Left click / double click on the icon or "Open" opens the window; it opens by
 itself on the first start and when the app is started by hand.
+--headless: no tray icon and no window, only watch and upload (log on stdout
+and in the log file), on every system.
+macOS and Linux (beta): see platform_support.py; the window opens in the
+default browser, without a usable tray (Linux) the app runs on without one.
 URL default: MIDAS_UPLINK_URL or uploader.DEFAULT_URL.
 Log: %APPDATA%\\MidasUplink\\uploader.log (rotating, small).
 """
@@ -20,14 +24,20 @@ import locale
 import logging
 import logging.handlers
 import os
+import signal
 import subprocess
 import sys
 import threading
 import time
-from ctypes import wintypes
 from pathlib import Path
 
+try:
+    from ctypes import wintypes
+except (ImportError, ValueError):      # not importable on some non-Windows builds
+    wintypes = None
+
 import package_env
+import platform_support as PS
 import uploader as U
 
 APP_NAME = U.APP_NAME                # "Midas Companion" (package/Store name stays "Midas Uplink")
@@ -51,18 +61,22 @@ TEXT = {
            "idle": "bereit", "nowow": "keine WoW-Installation gefunden",
            "prices": "Serverpreise laden", "plast": "Serverpreise: {}", "poff": "aus",
            "open": "Öffnen", "pick": "World-of-Warcraft-Ordner wählen",
-           "kind_full": "voller Scan", "kind_prices": "Preis-Scan"},
+           "kind_full": "voller Scan", "kind_prices": "Preis-Scan",
+           "auto_login": "Beim Anmelden starten"},
     "en": {"last": "Last upload: {}", "never": "none yet", "count": "Sent: {}",
            "state": "Status: {}", "send": "Send now", "auto": "Start with Windows",
            "log": "Open log", "folder": "Open folder", "quit": "Quit",
            "idle": "ready", "nowow": "no WoW install found",
            "prices": "Load server prices", "plast": "Server prices: {}", "poff": "off",
            "open": "Open", "pick": "Choose the World of Warcraft folder",
-           "kind_full": "full scan", "kind_prices": "price scan"},
+           "kind_full": "full scan", "kind_prices": "price scan",
+           "auto_login": "Start at login"},
 }
 
 
 def ui_lang():
+    if not PS.is_windows():
+        return PS.ui_lang()
     try:
         lid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
         return "de" if (lid & 0x3FF) == 0x07 else "en"
@@ -136,10 +150,24 @@ def launch_target():
     return str(pyw if pyw.exists() else exe), f'"{Path(__file__).resolve()}" --autostart'
 
 
+def self_argv():
+    """Program + arguments that start this app again (macOS/Linux)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve())]
+
+
+def launch_argv():
+    """macOS/Linux autostart: LaunchAgent / XDG autostart entry."""
+    return self_argv() + ["--autostart"]
+
+
 _task_state = {}          # packaged: cached StartupTask state (menu redraws often)
 
 
 def autostart_enabled():
+    if not PS.is_windows():
+        return PS.autostart_enabled()
     if package_env.packaged():
         if "on" not in _task_state:
             try:
@@ -241,6 +269,12 @@ def write_shortcut(lnk, target, args="", workdir="", description=""):
 
 
 def set_autostart(on):
+    if not PS.is_windows():                       # macOS LaunchAgent / Linux autostart entry
+        try:
+            return PS.set_autostart(bool(on), launch_argv())
+        except Exception as e:  # noqa: BLE001 -- menu and window threads must survive
+            logging.getLogger("midasuplink").warning(f"autostart entry not changed: {e}")
+            return False
     if package_env.packaged():                    # MSIX: windows.startupTask
         try:
             st = package_env.set_startup(on)
@@ -339,12 +373,25 @@ def open_event_name():
     return OPEN_EVENT
 
 
-def single_instance():
+def single_instance(mode=""):
     """True when no other tray instance runs in this session.
     Two locks: a fixed one across all versions and installs (EXE and Store
     app must not both upload) and one per state folder.
     MIDAS_UPLINK_SECOND_INSTANCE=1 skips the fixed lock (start tests only,
-    always together with an own APPDATA)."""
+    always together with an own APPDATA).
+    macOS/Linux: an flock on <state folder>/instance.lock (one state folder per
+    user, so this is the fixed lock as well)."""
+    if not PS.is_windows():
+        try:
+            lock = PS.InstanceLock(U.state_dir() / PS.LOCK_NAME)
+            if not lock.acquire(mode):
+                return False
+        except (ImportError, OSError):
+            return True
+        _locks.append(lock)                           # held until the process ends
+        single_instance.handles = list(_locks)
+        single_instance.handle = lock
+        return True
     try:
         handles, busy = [], False
         if os.environ.get("MIDAS_UPLINK_SECOND_INSTANCE") != "1":
@@ -361,8 +408,13 @@ def single_instance():
         return True
 
 
+_locks = []               # macOS/Linux: instance locks of this process
+
+
 def signal_running_instance():
     """Ask the running instance to open its window. -> True when it was reached."""
+    if not PS.is_windows():
+        return PS.request_open(U.state_dir())
     try:
         k = _k32()
         h = k.OpenEventW(0x0002, False, open_event_name())     # EVENT_MODIFY_STATE
@@ -422,7 +474,9 @@ def find_edge():
 
 def open_window(url):
     """Edge app window (no tabs, no address bar); default browser as fallback.
-    -> "edge" | "browser" | None"""
+    -> "edge" | "browser" | None. macOS/Linux: default browser."""
+    if not PS.is_windows():
+        return "browser" if PS.open_url(url) else None
     edge = find_edge()
     if edge:
         try:
@@ -440,7 +494,10 @@ def open_window(url):
 
 
 def pick_folder(title):
-    """Windows folder dialog (shell32, no extra packages). -> path or None."""
+    """Windows folder dialog (shell32, no extra packages). -> path or None.
+    macOS/Linux: platform_support.pick_folder (raises PS.NoDialog without one)."""
+    if not PS.is_windows():
+        return PS.pick_folder(title, self_argv())
     from ctypes import wintypes
 
     class BROWSEINFOW(ctypes.Structure):
@@ -475,6 +532,8 @@ def pick_folder(title):
 
 
 def system_uptime():
+    if not PS.is_windows():
+        return PS.system_uptime()
     try:
         k = ctypes.windll.kernel32
         k.GetTickCount64.restype = ctypes.c_uint64
@@ -686,6 +745,7 @@ class App:
         self._pick_lock = threading.Lock()
         self._last_open = 0.0
         self.roots = []
+        self.tray_on = None                          # macOS/Linux: False = running without tray
 
     # uploader log callback
     def note(self, msg):
@@ -693,7 +753,11 @@ class App:
         self.status = msg if len(msg) <= 60 else msg[:57] + "..."
         if self.icon:
             try:
-                self.icon.update_menu()
+                if sys.platform == "darwin":         # AppKit: menu changes on the main thread only
+                    from PyObjCTools import AppHelper
+                    AppHelper.callAfter(self.icon.update_menu)
+                else:
+                    self.icon.update_menu()
             except Exception:  # noqa: BLE001 -- menu refresh is cosmetic
                 pass
 
@@ -819,6 +883,10 @@ class App:
         d["lang"] = self.lang
         d["only_wow"] = bool(self.only_wow)
         d["client_id"] = st.get("client_id")        # shown for access/deletion requests
+        if not PS.is_windows():                     # macOS/Linux beta (Windows: fields absent)
+            d["platform"] = PS.system()
+            d["beta"] = True
+            d["tray"] = self.tray_on is not False
         return d
 
     def log_since(self, after):
@@ -852,6 +920,9 @@ class App:
                 return {"ok": False, "error": "busy"}
             try:
                 p = pick_folder(self.t["pick"])
+            except PS.NoDialog as e:                 # macOS/Linux without a dialog
+                self.log.info(f"no folder dialog ({e}) - type the path in the window")
+                return {"ok": False, "error": "no_dialog"}
             finally:
                 self._pick_lock.release()
             if not p:
@@ -868,9 +939,16 @@ class App:
             elif what == "folder":
                 self.open_folder()
             elif what in LINKS:
-                os.startfile(LINKS[what])
+                if PS.is_windows():
+                    os.startfile(LINKS[what])
+                else:
+                    PS.open_url(LINKS[what])
             else:
                 return {"ok": False, "error": "unknown"}
+            return {"ok": True}
+        if name == "quit" and not PS.is_windows():    # window button (no tray menu on some Linux desktops)
+            self.log.info("quit from the window")
+            threading.Timer(0.3, self.quit).start()   # answer the request first
             return {"ok": True}
         return {"ok": False, "error": "unknown"}
 
@@ -892,6 +970,12 @@ class App:
 
     def watch_open_requests(self):
         """Second start of the app -> open the window here."""
+        if not PS.is_windows():                      # request file next to the instance lock
+            PS.take_open_request(U.state_dir())      # left over from an earlier run
+            while not self.stop.wait(1.0):
+                if PS.take_open_request(U.state_dir()):
+                    self.show_window()
+            return
         try:
             k = _k32()
             h = k.CreateEventW(None, False, False, open_event_name())
@@ -937,15 +1021,28 @@ class App:
     def open_log(self, icon=None, item=None):
         f = log_file()
         if f.exists():
-            os.startfile(f)
+            if PS.is_windows():
+                os.startfile(f)
+            else:
+                PS.open_path(f)
 
     def open_folder(self, icon=None, item=None):
-        os.startfile(U.state_dir())
+        if PS.is_windows():
+            os.startfile(U.state_dir())
+        else:
+            PS.open_path(U.state_dir())
 
     def quit(self, icon=None, item=None):
         self.stop.set()
         self.wake.set()
         if self.icon:
+            if sys.platform == "darwin":             # AppKit: from the main thread only
+                try:
+                    from PyObjCTools import AppHelper
+                    AppHelper.callAfter(self.icon.stop)
+                    return
+                except Exception:  # noqa: BLE001 -- fall back to a direct stop
+                    pass
             self.icon.stop()
 
     def last_text(self, item=None):
@@ -970,7 +1067,7 @@ class App:
         U.save_state(st)
         return True
 
-    def run(self, show=False):
+    def _make_icon(self, auto_text):
         import pystray
         M = pystray.MenuItem
         menu = pystray.Menu(
@@ -983,13 +1080,18 @@ class App:
             pystray.Menu.SEPARATOR,
             M(self.t["send"], self.send_now),
             M(self.t["prices"], self.toggle_prices, checked=lambda i: self.prices_enabled()),
-            M(self.t["auto"], self.toggle_autostart, checked=lambda i: autostart_enabled()),
+            M(auto_text, self.toggle_autostart, checked=lambda i: autostart_enabled()),
             M(self.t["log"], self.open_log),
             M(self.t["folder"], self.open_folder),
             pystray.Menu.SEPARATOR,
             M(self.t["quit"], self.quit),
         )
-        self.icon = pystray.Icon("MidasUplink", load_icon(), APP_NAME, menu)
+        return pystray.Icon("MidasUplink", load_icon(), APP_NAME, menu)
+
+    def run(self, show=False):
+        if not PS.is_windows():
+            return self.run_unix(show)
+        self.icon = self._make_icon(self.t["auto"])
         th = threading.Thread(target=self.loop, name="uplink", daemon=True)
         th.start()
         threading.Thread(target=self.watch_open_requests, name="open", daemon=True).start()
@@ -1002,6 +1104,106 @@ class App:
         th.join(timeout=5)
         if self.ui:
             self.ui.close()
+
+    # ---- macOS / Linux (beta) -------------------------------------------------- #
+    def _on_signal(self, *_):
+        self.quit()
+
+    def _install_signals(self):
+        for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+            sig = getattr(signal, name, None)
+            if sig is None:
+                continue
+            try:
+                signal.signal(sig, self._on_signal)
+            except (ValueError, OSError):            # not the main thread / not allowed
+                pass
+
+    def run_unix(self, show=False):
+        """pystray needs the main thread (AppKit on macOS): Icon.run here, the
+        uploader, the window server and the open requests in threads. Without a
+        usable tray (Linux without graphical session or tray backend) the app runs
+        on without one and shows its window in the browser."""
+        icon = None
+        if PS.tray_possible():
+            try:
+                icon = self._make_icon(self.t["auto_login"])
+            except Exception as e:  # noqa: BLE001 -- no backend: run without tray
+                self.log.warning(f"no tray icon ({type(e).__name__}: {e}) - running without tray")
+        else:
+            self.log.info("no graphical session for a tray icon - running without tray")
+        self.icon = icon
+        self.tray_on = icon is not None
+        if not (sys.platform == "darwin" and icon is not None):   # AppKit loop: keep the default kill
+            self._install_signals()
+        th = threading.Thread(target=self.loop, name="uplink", daemon=True)
+        th.start()
+        threading.Thread(target=self.watch_open_requests, name="open", daemon=True).start()
+        self.start_ui()
+        if icon is not None:
+            if show:
+                threading.Timer(0.5, self.show_window).start()
+            try:
+                icon.run(setup=self._tray_setup)
+            except Exception as e:  # noqa: BLE001 -- backend failed at start: go on without tray
+                self.log.warning(f"tray icon failed ({type(e).__name__}: {e}) - running without tray")
+                self.icon, self.tray_on = None, False
+                if not self.stop.is_set():
+                    self.show_window()
+                    self._wait_stop()
+        else:
+            self.show_window()                       # the window is the only way to see the app
+            self._wait_stop()
+        self.stop.set()
+        self.wake.set()
+        th.join(timeout=5)
+        if self.ui:
+            self.ui.close()
+        return 0
+
+    def _tray_setup(self, icon):
+        """Runs in pystray's setup thread. The xorg backend raises here when the
+        desktop has no XEmbed tray (GNOME): the icon stays invisible, so the app
+        goes on without tray and shows its window instead."""
+        try:
+            icon.visible = True
+            # pystray's xorg backend logs a failed docking itself and goes on; the
+            # tray manager stays None then (attribute exists only in that backend).
+            # _systray_manager is private to pystray (0.19.5): check it on every update
+            if hasattr(icon, "_systray_manager") and icon._systray_manager is None:
+                time.sleep(2.0)                      # tray area may still be starting
+                if icon._systray_manager is None:
+                    raise RuntimeError("no system tray to dock to")
+        except Exception as e:  # noqa: BLE001 -- no tray area on this desktop
+            self.log.warning(f"tray icon not shown ({type(e).__name__}: {e}) - running without tray")
+            self.tray_on = False
+            if not self.stop.is_set():
+                self._last_open = 0.0
+                self.show_window()
+
+    def _wait_stop(self):
+        try:
+            while not self.stop.wait(1.0):
+                pass
+        except KeyboardInterrupt:
+            self.quit()
+
+    def run_headless(self):
+        """--headless: no tray, no window, no window server; watch and upload with
+        the log on stdout and in the log file. Ends on SIGTERM / Ctrl+C."""
+        out = getattr(sys, "stdout", None)
+        if out is not None:
+            h = logging.StreamHandler(out)
+            h.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+            self.log.addHandler(h)
+        self.tray_on = False
+        self._install_signals()
+        self.log.info(f"headless mode, data folder {U.state_dir()}")
+        try:
+            self.loop()
+        except KeyboardInterrupt:
+            self.quit()
+        return 0
 
 
 class _Backend:
@@ -1041,15 +1243,40 @@ def main(argv=None):
     ap.add_argument("--interval", type=int, default=30)
     ap.add_argument("--no-window", action="store_true", help="do not open the window at start")
     ap.add_argument("--autostart", action="store_true", help="started by Windows autostart")
+    ap.add_argument("--headless", action="store_true",
+                    help="no tray icon and no window: only watch and upload (log on stdout and in the log file)")
+    ap.add_argument("--pick-folder", metavar="TITLE", help=argparse.SUPPRESS)   # Linux dialog child
+    if argv is None and sys.platform == "darwin":       # old macOS passes -psn_... from Finder
+        argv = [x for x in sys.argv[1:] if not x.startswith("-psn_")]
     a = ap.parse_args(argv)
+    if a.pick_folder is not None:
+        return PS.tk_pick_main(a.pick_folder)
     use_packaged_home()
-    if not single_instance():
-        if not a.autostart and not a.no_window:
+    if not (single_instance("headless") if a.headless else single_instance()):
+        if a.headless:
+            if getattr(sys, "stderr", None) is not None:
+                print(f"{APP_NAME} is already running", file=sys.stderr)
+        elif not PS.is_windows() and PS.running_mode(U.state_dir()) == "headless":
+            note_headless_running()
+        elif not a.autostart and not a.no_window:
             signal_running_instance()
         return 0
     app = App(a.url, a.wow, a.interval, only_wow=a.only_wow)
+    if a.headless:
+        return app.run_headless()
     app.run(show=should_open_window(app, a))
     return 0
+
+
+def note_headless_running():
+    """macOS/Linux: a second start while --headless runs has no window to show."""
+    lg = setup_log()
+    lg.info("second start: already running (headless), no window")
+    msg = {"de": f"{APP_NAME} läuft bereits (headless)",
+           "en": f"{APP_NAME} is already running (headless)"}[ui_lang()]
+    if getattr(sys, "stderr", None) is not None:
+        print(msg, file=sys.stderr)
+    return msg
 
 
 def use_packaged_home():

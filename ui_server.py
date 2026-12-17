@@ -40,6 +40,8 @@ STATIC = {"app.css": ("app.css", "text/css; charset=utf-8"),
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 ACTIONS = ("send", "autostart", "prices", "folder", "pick", "open", "market_add", "market_del")
+if sys.platform != "win32":                 # macOS/Linux beta: quit button in the window
+    ACTIONS += ("quit",)
 
 
 def ui_dir():

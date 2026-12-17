@@ -1,0 +1,5 @@
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pytest==9.2.0
+# pystray (requirements.txt): tray.App._tray_setup reads the private attribute
+# _systray_manager of the xorg backend (0.19.5) - check it on every pystray update

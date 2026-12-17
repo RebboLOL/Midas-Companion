@@ -4,6 +4,7 @@ Every test uses its own APPDATA (conftest) and a temporary game folder."""
 import http.client
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -561,6 +562,7 @@ def _close_log(app):
         app.log.removeHandler(h)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_wow_roots_skips_a_drive_that_cannot_be_read(tmp_path, monkeypatch):
     """23.11.2026 (user report): one drive letter that answers with an error
     (locked, unreadable, lost network drive) must not end the folder search."""
@@ -589,6 +591,7 @@ def test_wow_roots_skips_a_drive_that_cannot_be_read(tmp_path, monkeypatch):
     assert U.wow_roots([str(root), "Q:\\World of Warcraft"]) == [root]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_local_drives_are_letters_of_existing_drives(monkeypatch):
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     drives = U.local_drives()
@@ -613,6 +616,7 @@ def test_state_file_that_is_not_utf8_is_moved_aside(own_appdata):
     assert not f.exists() and list(f.parent.glob("state_corrupt_*.json"))
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_wow_roots_usual_places_on_a_drive(tmp_path, monkeypatch):
     """Auto-detection without any state: <drive>:\\Program Files (x86)\\World of Warcraft."""
     real = os.path.isdir

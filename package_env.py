@@ -13,8 +13,12 @@ import os
 import threading
 import time
 import uuid
-from ctypes import wintypes
 from pathlib import Path
+
+try:
+    from ctypes import wintypes
+except (ImportError, ValueError):      # not importable on some non-Windows builds
+    wintypes = None
 
 TASK_ID = "MidasUplinkStartup"
 APPMODEL_ERROR_NO_PACKAGE = 15700

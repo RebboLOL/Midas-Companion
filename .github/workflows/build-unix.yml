@@ -1,0 +1,82 @@
+name: Build macOS and Linux (beta)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mac_arm_runner:
+        description: "Runner for the Apple Silicon build"
+        required: false
+        default: "macos-15"
+      mac_intel_runner:
+        description: "Runner for the Intel Mac build (macos-13 was retired by GitHub in December 2025; macos-15-intel is the last Intel image)"
+        required: false
+        default: "macos-15-intel"
+      smoke:
+        description: "Start each build once (--headless) after packaging"
+        type: boolean
+        required: false
+        default: true
+      tls_check:
+        description: "Reach midasmarket.app once (read only) with the system certificates hidden"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-22.04          # older glibc: the binary runs on more distributions
+          - target: macos-arm64
+            runner: arm
+          - target: macos-x86_64
+            runner: intel
+    runs-on: ${{ matrix.runner == 'intel' && (inputs.mac_intel_runner || 'macos-15-intel') || matrix.runner == 'arm' && (inputs.mac_arm_runner || 'macos-15') || matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Linux packages (Tk for the folder dialog fallback)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tk-dev libx11-6 libxext6
+
+      - name: Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Lua for the Prices.lua syntax tests (optional, skipped without it)
+        continue-on-error: true
+        run: python -m pip install "--only-binary=:all:" lupa==2.8
+
+      - name: Tests
+        run: python -m pytest tests -q -p no:cacheprovider
+
+      - name: Build
+        env:
+          MIDAS_DIST_DIR: ${{ github.workspace }}/dist-unix
+        run: python build_unix.py ${{ inputs.smoke && '--smoke' || '' }} ${{ inputs.tls_check && '--tls-check' || '' }}
+
+      - name: Upload
+        uses: actions/upload-artifact@v5
+        with:
+          name: MidasCompanion-${{ matrix.target }}
+          path: |
+            dist-unix/*.zip
+            dist-unix/*.tar.gz
+            dist-unix/*.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -33,10 +33,22 @@ def local_network_only(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def own_appdata(tmp_path, monkeypatch):
-    """Every test gets its own APPDATA -- the real state is never touched."""
+    """Every test gets its own APPDATA -- the real state is never touched.
+    macOS/Linux: own HOME and XDG folders as well, laid out so that the data
+    folder is <own_appdata>/MidasUplink there too."""
     import logging
-    d = tmp_path / "appdata"
-    d.mkdir()
+    if sys.platform == "win32":
+        d = tmp_path / "appdata"
+    else:
+        home = tmp_path / "home"
+        d = (home / "Library" / "Application Support" if sys.platform == "darwin"
+             else home / ".local" / "share")
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("XDG_DATA_HOME", str(d))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+        monkeypatch.delenv("WINEPREFIX", raising=False)
+        d.mkdir(parents=True)
+    d.mkdir(exist_ok=True)
     monkeypatch.setenv("APPDATA", str(d))
     monkeypatch.delenv("MIDAS_UPLINK_HOME", raising=False)      # restored after the test
     monkeypatch.delenv("MIDAS_UPLINK_SECOND_INSTANCE", raising=False)
@@ -50,6 +62,9 @@ def own_appdata(tmp_path, monkeypatch):
     tray = sys.modules.get("tray")
     if tray is not None:
         tray._task_state.clear()
+        for lk in getattr(tray, "_locks", []):      # macOS/Linux instance locks
+            lk.release()
+        getattr(tray, "_locks", []).clear()
     os.environ.pop("MIDAS_UPLINK_HOME", None)
 
 
